@@ -33,6 +33,10 @@ design, not a required arrangement of files or transition frameworks.
 7. **Names form coherent systems.** Name related concepts as a system,
    express genuine duals and inverse operations symmetrically, and keep
    states, transitions and their associated types semantically consistent.
+8. **Operations express semantic transitions.** Make legal requests, their
+   conditions and resulting changes visible at the actual invariant owner.
+   Carry established facts through the operation; compose changes by the
+   invariants they share, not by a uniform implementation shape.
 
 These principles have priorities. Correctness and resource safety are
 requirements, never tradeoffs for elegance or speed. Within those
@@ -80,29 +84,112 @@ that asynchronous users have stopped touching a resource.
 
 ## Model transitions where they belong
 
-Use types to represent mutually exclusive states and their associated
-data, rather than independent flags that permit impossible combinations.
-Keep genuinely independent properties independent; do not create an
-explosive combined enum just to put everything in one machine.
+A local operation should be understandable as a change from a legal state
+under an explicit request. Conceptually, for a deterministic rule, let
+`S` be the legal state space, `Q` the request space and `D ⊆ S × Q` the
+domain of legal requests in those states. The transition
+`δ: S × Q ⇀ S` is defined on `D` and preserves the invariant defining
+`S`. Outputs, observable rejection reasons and permitted choices belong
+to the actual operation's contract; the notation does not prescribe an API,
+a deterministic scheduler or a representation of the whole system.
 
-A local transition should be understandable from its own state and
-explicit inputs. Ordinary methods are appropriate for simple changes.
-A complex rule may benefit from a side-effect-free decision, conceptually
-`State × Event -> Result<Transition, Error>`, but this is not a mandated
-Rust signature or a required decision/execute framework.
+### Represent legal spaces
 
-A decision computed from a snapshot is a proposal, not permission to
-apply it later. The invariant owner validates live authority, identity,
-revision and assumptions when committing under appropriate synchronization.
-When effects such as page-table updates, I/O or notifications matter,
-expose their executor, visibility and completion points, ordering,
-partial-failure handling and retry behavior. Pure decisions do not
-make hardware effects atomic.
+Use types to represent mutually exclusive states, requests and intermediate
+decisions with their associated data, rather than independent fields that
+permit impossible combinations. Keep genuinely independent properties
+independent; do not create an explosive combined enum just to put everything
+in one machine. For example, if one kind of departure requires a successor
+and another forbids one, express that distinction in the alternatives
+instead of passing an independent optional successor.
+
+Types should rule out invalid shapes where practical. Live authorization,
+capacity, identity and cross-owner constraints may still require protected
+checks. A boolean, optional value or product of independent fields is
+appropriate when it faithfully represents the actual facts.
+
+### Preserve established facts
+
+Return or pass the narrow information a subsequent operation needs. When
+a check establishes a fact, prefer a result, local projection, or borrowed
+view that carries that fact over returning a wider state and repeatedly
+excluding already impossible cases. For example, a checked writable slot
+can be represented by a private exclusive borrow of the exact slot and
+consumed when its result is published.
+
+A projection must preserve the information needed to decide legality and
+derive the relevant result. Do not widen mutation access or discard an
+invariant merely to obtain a convenient type. A qualified borrow or plan
+is meaningful only while its assumptions remain protected. A lifetime
+parameter, an identity or a snapshot alone is not evidence that a live
+condition still holds. Revalidate at the actual owner after a protection
+gap, unless the contract retains a guarantee across it.
+
+### Derive rather than duplicate
+
+Derive facts from their authoritative representation when this is sufficient.
+Apply this to temporary control state and intermediate values as well as
+persistent records. Do not independently maintain a traversal target that
+can be obtained from the current path, or repeat a successor calculation
+at every branch when one local rule suffices. Compute a successor only on
+paths that require it; new identity exhaustion must not obstruct an old
+obligation's otherwise legal exit.
+
+Indices, caches and materialized observations may be necessary for actual
+bounds or access patterns. Their ownership, maintenance and freshness must
+remain explicit; a derived observation is not a second authority.
+
+### Express changes directly
+
+Prefer direct rules over procedural indirection. Ordinary methods, pattern
+matching, and in-place updates are appropriate for simple transitions.
+A complex rule may benefit from first deriving a proposed change and then
+applying it, conceptually `δ(s, q) = apply(s, derive(s, q))`. A pure rule
+can isolate decisions that depend only on their inputs; it must not hide
+resource acquisition or effects.
+
+This is not a mandated Rust signature, a requirement to copy whole records,
+or a universal decision/execute framework. Use local functions, explicit
+control flow, iteration and ownership-preserving moves as appropriate.
+An abstraction is justified by the facts or transition it expresses, not by
+eliminating every conditional, assertion, mutable binding or repeated lookup.
+Keep states, transition rules and their consumers in the same semantic
+neighborhood.
+
+### Preserve custody and outcomes
+
+An operation's failure contract must distinguish rejection before admission
+from an admitted operation that still owes work. An unadmitted rejection
+preserves the promised original state and returns unconsumed linear material
+to its owner. An admitted effect may instead require rollback, compensation
+or an explicit recoverable state. Do not infer unchanged state from an
+error return alone. Preserve error distinctions and any ordering required
+by the observable contract.
+
+For an operation that consumes or transfers unique material, express who
+owns it on each success and failure path. Value semantics need not copy
+resources; moving material out of a protected record, replacing a variant
+or taking an optional value can be the faithful implementation. Keep
+necessary recovery paths and bounded working sets, including separately
+owned material and failure returns.
 
 Illegal events, duplicates, cancellation, stale decisions and terminal
-states must be intentional. Partial execution requires rollback,
-compensation or an explicit recoverable state. Keep states, transition
-rules and the operations using them in the same semantic neighborhood.
+states must be intentional. A repeat of an exact request must follow its
+original replay or advancement contract rather than create new obligations.
+
+### Separate effects from settlement
+
+A decision computed from a snapshot is a proposal, not permission to apply
+it later. The invariant owner validates live authority, identity, revision
+and assumptions when committing under appropriate synchronization.
+
+When effects such as page-table updates, I/O or notifications matter,
+distinguish admission, actual execution, completion evidence and settlement.
+Expose their executor, visibility, ordering, partial-failure handling and
+retry behavior. Pure decisions do not make hardware effects atomic. Retain
+the original material and responsibility when completion is still uncertain;
+do not mistake software admission, cancellation or a historical result for
+evidence of actual external completion.
 
 Names must describe real completion semantics. For example,
 `begin_release` is suitable only when release is admitted now and
@@ -126,9 +213,24 @@ merely to shorten a signature.
 
 For invariants spanning owners, identify the concrete coordinator,
 participants, validation, commit point and partial-failure responsibility.
-It may admit work under synchronization, prepare outside a critical
-section and later settle under revalidation. This is a reasoning pattern,
-not a mandatory API template.
+The legal joint state is the subset of their product of states that
+satisfies the relation's invariant. Independently legal local changes do
+not necessarily compose into a legal joint transition.
+
+Check each shared constraint at its actual owner. Distinguish combined
+demand on the same supply, ordered issuance in the same index, exclusive
+material that must not alias, and facts that must change together. Before
+the first irreversible publication, establish the necessary joint
+qualification, including the resources and recovery capacity required by
+all participants. Consume that qualification under its original protection;
+a sequence of individually successful checks does not by itself establish
+a valid group. After publication, any remaining fallible step must have a
+defined owner and failure path. A callback or helper must not invalidate
+another participant's checked assumptions or hide an unaccounted effect.
+
+A coordinator may admit work under synchronization, prepare outside a
+critical section and later settle under revalidation. This is a reasoning
+pattern, not a mandatory transaction, transition or effect framework.
 
 Global address conflicts, quotas, indices and hardware domains remain
 shared where correctness requires them. Sharing storage or batching
@@ -244,20 +346,25 @@ nominal managers; a small scattered invariant can still be a defect.
 
 1. Which facts are authoritative or derived, and who enforces each
    invariant across every construction and mutation path?
-2. Which states exclude one another, which change independently, and
-   which invalid combinations should types rule out?
-3. Can the local rule be understood from its owner and explicit inputs,
-   without tracing unrelated managers or forwarding layers?
-4. Which constraints really cross owners, where is the commit point,
-   and who handles authorization changes or partial failure?
+2. Which states, requests and decisions exclude one another, which facts
+   change independently, and which invalid combinations should types rule
+   out? Are temporary facts derived rather than maintained redundantly?
+3. Can legality and the resulting change be understood from the local
+   state and explicit request? Are established facts carried narrowly,
+   without tracing unrelated managers or reconstructing checked state?
+4. Which constraints really cross owners? Are shared capacity, issuance
+   order and exclusive material checked jointly before publication, and
+   who handles authorization changes or partial failure?
 5. What does each critical section protect, and what remains valid
    when a guard is released? Are release and cancellation paths safe?
-6. Who retains unfinished work, and what exact evidence permits
-   settlement, reclamation and reuse?
+6. What does rejection preserve or return, who retains admitted unfinished
+   work, and what exact completion evidence permits settlement, reclamation
+   and reuse?
 7. What bounds temporary and retained resources, and which costs
    have actually been verified?
-8. Does the structure improve understanding without extra wrappers,
-   artificial naming symmetry or unnecessary compatibility scaffolding?
+8. Does the expression reduce the facts needed to understand the change,
+   without extra wrappers, mandatory transition frameworks, artificial
+   naming symmetry or unnecessary compatibility scaffolding?
 9. Do the names within each affected module form a coherent vocabulary?
    Are actual duals, inverse operations, lifecycle transitions and related
    types expressed consistently, with meaningful distinctions where their
